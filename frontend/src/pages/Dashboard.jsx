@@ -5,11 +5,16 @@ import Chatbot from "../components/Chatbot";
 export default function Dashboard({ data, onBack }) {
   const [activeSection, setActiveSection] = useState("Summary");
   const [copiedId, setCopiedId] = useState(null);
+  const [stepStatus, setStepStatus] = useState({});
 
   const handleCopy = (text, id) => {
     navigator.clipboard.writeText(text);
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const toggleStepStatus = (index, status) => {
+    setStepStatus(prev => ({ ...prev, [index]: status }));
   };
 
   if (!data) return null;
@@ -31,10 +36,46 @@ export default function Dashboard({ data, onBack }) {
   const renderContent = () => {
     switch (activeSection) {
       case "Summary":
+        const isSummaryObj = typeof data.summary === 'object' && data.summary !== null;
         return (
           <section className="glass-card active-view animate-fade-slide">
-            <h2 className="section-title">Project Summary</h2>
-            <p className="summary-text">{data.summary}</p>
+            <div className="section-header-flex">
+              <h2 className="section-title">Project Summary</h2>
+              {data.confidence && (
+                <div className={`confidence-badge confidence-${data.confidence.level?.toLowerCase()}`}>
+                  <span className="confidence-label">Confidence: {data.confidence.level}</span>
+                  <div className="confidence-tooltip">{data.confidence.reason}</div>
+                </div>
+              )}
+            </div>
+            
+            {isSummaryObj ? (
+              <div className="structured-summary">
+                <h3 className="summary-one-liner">{data.summary.one_liner}</h3>
+                
+                <div className="summary-block">
+                  <h4 className="tech-label">What it does</h4>
+                  <p className="summary-text">{data.summary.what_it_does}</p>
+                </div>
+                
+                <div className="summary-block">
+                  <h4 className="tech-label">Key Features</h4>
+                  <ul className="summary-features-list">
+                    {data.summary.features?.map((feature, idx) => (
+                      <li key={idx} className="summary-feature-item">{feature}</li>
+                    ))}
+                  </ul>
+                </div>
+                
+                <div className="summary-block">
+                  <h4 className="tech-label">Core Purpose</h4>
+                  <p className="summary-purpose">{data.summary.purpose}</p>
+                </div>
+              </div>
+            ) : (
+              <p className="summary-text">{data.summary}</p>
+            )}
+
             <div className="tech-stack-container">
               <h4 className="tech-label">Tech Stack</h4>
               <div className="tech-chips">
@@ -46,6 +87,16 @@ export default function Dashboard({ data, onBack }) {
           </section>
         );
       case "Architecture":
+        if (!archNodes || archNodes.length === 0) {
+          return (
+            <section className="glass-card active-view animate-fade-slide">
+              <h2 className="section-title">System Architecture</h2>
+              <div style={{padding: '40px', textAlign: 'center', color: '#94a3b8', fontSize: '16px', background: 'rgba(0,0,0,0.2)', borderRadius: '12px', marginTop: '20px'}}>
+                ⚠️ Unable to detect architecture
+              </div>
+            </section>
+          );
+        }
         return (
           <section className="glass-card active-view animate-fade-slide">
             <h2 className="section-title">System Architecture</h2>
@@ -95,10 +146,33 @@ export default function Dashboard({ data, onBack }) {
               {data.startPoints?.map((point, i) => (
                 <div key={i} className="point-item-large">
                   <div className="point-header">
-                    <span className="point-index">{i + 1}</span>
-                    <code className="path-text-large">{point.path}</code>
+                    <span className="point-index">{point.order || i + 1}</span>
+                    <h3 className="point-title">{point.title || "Key File"}</h3>
                   </div>
-                  <p className="desc-text-large">{point.desc}</p>
+                  
+                  {point.path && (
+                    <code className="path-text-large" style={{display: 'block', marginBottom: '12px'}}>
+                      {point.path}
+                    </code>
+                  )}
+                  
+                  {point.why ? (
+                    <div className="point-details">
+                      <p className="point-desc-row"><strong>Why:</strong> {point.why}</p>
+                      <p className="point-desc-row"><strong>Look for:</strong> {point.what_to_look_for}</p>
+                      <p className="point-desc-row" style={{color: '#818cf8', marginTop: '8px'}}><strong>Next Step ➜</strong> {point.next_step}</p>
+                      
+                      <div className="point-meta" style={{display: 'flex', gap: '10px', marginTop: '16px'}}>
+                        {point.confidence && (
+                          <span className={`confidence-badge confidence-${point.confidence.toLowerCase()}`} style={{padding: '4px 8px', fontSize: '10px'}}>
+                            Confidence: {point.confidence}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="desc-text-large">{point.desc}</p>
+                  )}
                 </div>
               ))}
             </div>
@@ -111,29 +185,98 @@ export default function Dashboard({ data, onBack }) {
             <div className="setup-list-expanded">
               {data.setup?.map((item, i) => (
                 <div key={i} className="setup-card">
-                  <div className="setup-header">
-                    <span className="step-badge">Step {item.step || i + 1}</span>
-                    <h3 className="setup-step-title">{item.title}</h3>
+                  <div className="setup-header" style={{display: 'flex', alignItems: 'center', flexWrap: 'wrap'}}>
+                    <span className="step-badge" style={{marginRight: '12px'}}>Step {item.step || i + 1}</span>
+                    <h3 className="setup-step-title" style={{marginRight: 'auto'}}>
+                      {item.type === 'preview' && <span style={{marginRight: '8px'}}>🌐</span>}
+                      {item.title}
+                    </h3>
+                    <div style={{display: 'flex', alignItems: 'center', gap: '8px'}}>
+                      {item.confidence && (
+                        <span className={`confidence-badge confidence-${item.confidence.toLowerCase()}`} style={{padding: '4px 8px', fontSize: '10px'}}>
+                          Conf: {item.confidence}
+                        </span>
+                      )}
+                      <select 
+                        value={stepStatus[i] || 'not started'}
+                        onChange={(e) => toggleStepStatus(i, e.target.value)}
+                        style={{
+                          background: 'rgba(15, 23, 42, 0.8)', color: '#cbd5e1', border: '1px solid rgba(255,255,255,0.1)', 
+                          borderRadius: '6px', padding: '4px 8px', fontSize: '11px', outline: 'none', cursor: 'pointer'
+                        }}
+                      >
+                        <option value="not started">○ Not Started</option>
+                        <option value="in progress">⏳ In Progress</option>
+                        <option value="completed">✓ Completed</option>
+                      </select>
+                    </div>
                   </div>
-                  {item.description && <p className="setup-desc">{item.description}</p>}
+                  
+                  <div style={{display: 'flex', gap: '12px', marginBottom: '12px', flexWrap: 'wrap'}}>
+                    {item.terminal && (
+                      <div className="terminal-info" style={{fontSize: '13px', color: '#94a3b8', background: 'rgba(0,0,0,0.2)', padding: '6px 12px', borderRadius: '6px', display: 'inline-block'}}>
+                        <span style={{color: '#f472b6'}}>💻 {item.terminal}</span> | 📂 <code>{item.working_dir}</code>
+                      </div>
+                    )}
+                    {item.effort && (
+                      <div style={{fontSize: '13px', color: '#fbbf24', background: 'rgba(251, 191, 36, 0.1)', padding: '6px 12px', borderRadius: '6px', display: 'inline-block'}}>
+                        ⏱️ Effort: {item.effort}
+                      </div>
+                    )}
+                  </div>
+
+                  {item.goal && <p className="point-desc-row" style={{marginBottom: '8px'}}><strong>Goal:</strong> {item.goal}</p>}
+                  {item.why && <p className="point-desc-row" style={{marginBottom: '16px'}}><strong>Why:</strong> {item.why}</p>}
+                  
+                  {item.description && !item.goal && <p className="setup-desc">{item.description}</p>}
+
+                  {item.type === 'preview' && item.demo_url && (
+                    <div style={{marginTop: '16px', marginBottom: '16px'}}>
+                      <a href={item.demo_url} target="_blank" rel="noreferrer" style={{
+                        display: 'inline-flex', alignItems: 'center', gap: '8px', background: '#6366f1', color: '#fff', 
+                        padding: '10px 20px', borderRadius: '8px', textDecoration: 'none', fontWeight: 'bold', fontSize: '14px',
+                        boxShadow: '0 4px 14px 0 rgba(99, 102, 241, 0.39)', transition: 'transform 0.2s'
+                      }}
+                      onMouseOver={(e) => e.currentTarget.style.transform = 'translateY(-2px)'}
+                      onMouseOut={(e) => e.currentTarget.style.transform = 'translateY(0)'}
+                      >
+                        🚀 Open Live Demo
+                      </a>
+                    </div>
+                  )}
+                  
+                  {item.commands && item.commands.length > 1 && !item.commands[0].includes("Choose one of") && (
+                    <div style={{display: 'flex', justifyContent: 'flex-end', marginBottom: '8px'}}>
+                      <button 
+                        className={`copy-btn ${copiedId === `all-${i}` ? 'copied' : ''}`}
+                        onClick={() => handleCopy(item.commands.join('\n'), `all-${i}`)}
+                        style={{background: 'rgba(255,255,255,0.1)', color: '#f8fafc', padding: '4px 12px'}}
+                      >
+                        {copiedId === `all-${i}` ? 'All Copied!' : '📋 Copy All'}
+                      </button>
+                    </div>
+                  )}
                   
                   {item.commands && item.commands.map((cmd, cmdIdx) => {
                     const uniqueId = `${i}-${cmdIdx}`;
+                    const isInstruction = cmd.includes("Choose one of the options") || cmd.includes("Open:");
                     return (
-                      <div key={cmdIdx} className="cmd-wrapper">
-                        <code className="setup-cmd-large">{cmd}</code>
-                        <button 
-                          className={`copy-btn ${copiedId === uniqueId ? 'copied' : ''}`}
-                          onClick={() => handleCopy(cmd, uniqueId)}
-                        >
-                          {copiedId === uniqueId ? 'Copied!' : 'Copy'}
-                        </button>
+                      <div key={cmdIdx} className="cmd-wrapper" style={isInstruction ? {background: 'transparent', border: 'none', padding: '0 0 16px 0'} : {}}>
+                        <code className="setup-cmd-large" style={isInstruction ? {color: '#94a3b8', fontStyle: 'italic', background: 'transparent'} : {}}>{cmd}</code>
+                        {!isInstruction && (
+                          <button 
+                            className={`copy-btn ${copiedId === uniqueId ? 'copied' : ''}`}
+                            onClick={() => handleCopy(cmd, uniqueId)}
+                          >
+                            {copiedId === uniqueId ? 'Copied!' : 'Copy'}
+                          </button>
+                        )}
                       </div>
                     );
                   })}
                   
                   {/* Fallback for old cached data format */}
-                  {item.cmd && !item.commands && (
+                  {item.cmd && !item.commands && !item.run_options && (
                     <div className="cmd-wrapper">
                       <code className="setup-cmd-large">{item.cmd}</code>
                       <button 
@@ -144,22 +287,102 @@ export default function Dashboard({ data, onBack }) {
                       </button>
                     </div>
                   )}
+
+                  {/* Static Project Multi-Options */}
+                  {item.run_options && item.run_options.length > 0 && (
+                    <div className="run-options-container" style={{marginTop: '20px'}}>
+                      <h4 style={{color: '#f8fafc', marginBottom: '16px', fontSize: '15px', fontWeight: '600'}}>Choose a hosting method:</h4>
+                      <div className="run-options-grid" style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px'}}>
+                        {item.run_options.map((opt, optIdx) => {
+                          const uniqueOptId = `opt-${i}-${optIdx}`;
+                          return (
+                            <div key={optIdx} className="run-option-card" style={{background: 'rgba(15, 23, 42, 0.5)', padding: '20px', borderRadius: '12px', border: opt.is_recommended ? '1px solid #10b981' : '1px solid rgba(99, 102, 241, 0.2)', position: 'relative'}}>
+                              <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px'}}>
+                                <h5 style={{color: '#818cf8', margin: '0', fontSize: '15px'}}>{opt.name}</h5>
+                                {opt.is_recommended && (
+                                  <span style={{background: '#10b981', color: '#022c22', fontSize: '10px', fontWeight: 'bold', padding: '2px 8px', borderRadius: '10px', textTransform: 'uppercase'}}>Recommended</span>
+                                )}
+                              </div>
+                              {opt.name === "Direct Open" && (
+                                <div style={{fontSize: '11px', color: '#fb923c', marginBottom: '12px', fontStyle: 'italic'}}>
+                                  ⚠️ Direct open may cause issues (CORS, asset paths) → use server if possible.
+                                </div>
+                              )}
+                              
+                              {opt.commands && opt.commands.map((cmd, cIdx) => {
+                                const isOptInstruction = cmd.includes("Right-click") || cmd.includes("Open index.html") || cmd.includes("Double-click");
+                                return (
+                                  <div key={cIdx} className="cmd-wrapper" style={{marginBottom: '12px', background: isOptInstruction ? 'transparent' : '', border: isOptInstruction ? 'none' : ''}}>
+                                    <code className="setup-cmd-large" style={{fontSize: '13px', color: isOptInstruction ? '#94a3b8' : '', fontStyle: isOptInstruction ? 'italic' : 'normal', background: isOptInstruction ? 'transparent' : ''}}>{cmd}</code>
+                                    {!isOptInstruction && (
+                                      <button 
+                                        className={`copy-btn ${copiedId === `${uniqueOptId}-${cIdx}` ? 'copied' : ''}`}
+                                        onClick={() => handleCopy(cmd, `${uniqueOptId}-${cIdx}`)}
+                                        style={{padding: '6px 10px', fontSize: '11px'}}
+                                      >
+                                        {copiedId === `${uniqueOptId}-${cIdx}` ? 'Copied!' : 'Copy'}
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                              
+                              {opt.success_check && (
+                                <div style={{fontSize: '13px', color: '#10b981', marginTop: '12px', display: 'flex', gap: '8px', alignItems: 'flex-start', background: 'rgba(16, 185, 129, 0.1)', padding: '8px 12px', borderRadius: '6px'}}>
+                                  <span style={{fontWeight: 'bold'}}>✓</span>
+                                  <span>{opt.success_check}</span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {item.expected_output && (
+                    <div className="setup-output" style={{marginTop: '16px', padding: '12px', background: 'rgba(16, 185, 129, 0.05)', borderLeft: '3px solid #10b981', borderRadius: '4px'}}>
+                      <strong style={{color: '#10b981', fontSize: '13px', display: 'block', marginBottom: '4px'}}>Expected Output:</strong>
+                      <span style={{color: '#d1d5db', fontSize: '14px'}}>{item.expected_output}</span>
+                    </div>
+                  )}
+
+                  {item.common_errors && item.common_errors.length > 0 && (
+                    <div className="setup-errors" style={{marginTop: '16px', padding: '12px', background: 'rgba(239, 68, 68, 0.05)', borderLeft: '3px solid #ef4444', borderRadius: '4px'}}>
+                      <strong style={{color: '#ef4444', fontSize: '13px', display: 'block', marginBottom: '8px'}}>Troubleshooting:</strong>
+                      <ul style={{margin: 0, paddingLeft: '20px', color: '#cbd5e1', fontSize: '14px'}}>
+                        {item.common_errors.map((err, eIdx) => (
+                          <li key={eIdx} style={{marginBottom: '6px'}}>
+                            <strong style={{color: '#f8fafc'}}>{err.issue}</strong>: {err.fix}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
           </section>
         );
       case "Learn":
+        const getHostname = (url) => {
+          try {
+            return new URL(url).hostname;
+          } catch (e) {
+            return url || "Unknown resource";
+          }
+        };
+
         return (
           <section className="glass-card active-view animate-fade-slide">
             <h2 className="section-title">Learning Path</h2>
             <div className="learn-grid">
               {data.learn?.map((item, i) => (
-                <a key={i} href={item.link} target="_blank" rel="noreferrer" className="learn-card-large">
+                <a key={i} href={item.link || "#"} target="_blank" rel="noreferrer" className="learn-card-large">
                   <div className="learn-icon">📚</div>
                   <div className="learn-info">
                     <h4 className="learn-title">{item.title}</h4>
-                    <p className="learn-url">{new URL(item.link).hostname}</p>
+                    <p className="learn-url">{getHostname(item.link)}</p>
                   </div>
                   <div className="external-arrow">→</div>
                 </a>
@@ -300,13 +523,56 @@ export default function Dashboard({ data, onBack }) {
           }
         }
 
+        /* Confidence Badge */
+        .section-header-flex {
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-start;
+          margin-bottom: 24px;
+        }
         .section-title {
           font-size: 32px;
           font-weight: 800;
-          margin-bottom: 24px;
+          margin-bottom: 0;
           background: linear-gradient(to right, #fff, #818cf8);
           -webkit-background-clip: text;
           -webkit-text-fill-color: transparent;
+        }
+        .confidence-badge {
+          position: relative;
+          padding: 6px 12px;
+          border-radius: 8px;
+          font-size: 12px;
+          font-weight: 700;
+          cursor: help;
+          border: 1px solid transparent;
+        }
+        .confidence-high { background: rgba(16, 185, 129, 0.1); color: #10b981; border-color: rgba(16, 185, 129, 0.3); }
+        .confidence-medium { background: rgba(245, 158, 11, 0.1); color: #f59e0b; border-color: rgba(245, 158, 11, 0.3); }
+        .confidence-low { background: rgba(239, 68, 68, 0.1); color: #ef4444; border-color: rgba(239, 68, 68, 0.3); }
+        
+        .confidence-tooltip {
+          visibility: hidden;
+          position: absolute;
+          top: 120%;
+          right: 0;
+          background: #1e293b;
+          color: #e2e8f0;
+          padding: 10px;
+          border-radius: 6px;
+          width: max-content;
+          max-width: 250px;
+          font-size: 11px;
+          font-weight: 400;
+          z-index: 10;
+          opacity: 0;
+          transition: opacity 0.2s;
+          box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5);
+          border: 1px solid #334155;
+        }
+        .confidence-badge:hover .confidence-tooltip {
+          visibility: visible;
+          opacity: 1;
         }
 
         /* Architecture Visual Flow */
@@ -402,6 +668,54 @@ export default function Dashboard({ data, onBack }) {
           color: #cbd5e1;
         }
 
+        /* Structured Summary */
+        .structured-summary {
+          display: flex;
+          flex-direction: column;
+          gap: 24px;
+        }
+        .summary-one-liner {
+          font-size: 22px;
+          font-weight: 700;
+          color: #f3f4f6;
+          line-height: 1.4;
+        }
+        .summary-block {
+          background: rgba(15, 23, 42, 0.3);
+          padding: 24px;
+          border-radius: 12px;
+          border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+        .summary-features-list {
+          list-style: none;
+          padding: 0;
+          margin: 0;
+        }
+        .summary-feature-item {
+          color: #cbd5e1;
+          font-size: 16px;
+          margin-bottom: 12px;
+          padding-left: 28px;
+          position: relative;
+          line-height: 1.5;
+        }
+        .summary-feature-item:last-child {
+          margin-bottom: 0;
+        }
+        .summary-feature-item::before {
+          content: '→';
+          position: absolute;
+          left: 0;
+          color: #6366f1;
+          font-weight: bold;
+          font-size: 18px;
+        }
+        .summary-purpose {
+          color: #a5b4fc;
+          font-size: 16px;
+          line-height: 1.6;
+        }
+
         .tech-stack-container {
           margin-top: 40px;
           padding-top: 32px;
@@ -453,13 +767,18 @@ export default function Dashboard({ data, onBack }) {
         }
         .point-item-large:hover {
           border-color: rgba(99, 102, 241, 0.3);
-          transform: scale(1.02);
+          transform: scale(1.01);
         }
         .point-header {
           display: flex;
           align-items: center;
           gap: 16px;
           margin-bottom: 12px;
+        }
+        .point-title {
+          font-size: 18px;
+          color: #f3f4f6;
+          margin: 0;
         }
         .point-index {
           width: 28px;
@@ -472,16 +791,30 @@ export default function Dashboard({ data, onBack }) {
           justify-content: center;
           font-size: 14px;
           font-weight: 700;
+          flex-shrink: 0;
         }
         .path-text-large {
-          color: #818cf8;
-          font-size: 16px;
-          font-weight: 700;
+          color: #a5b4fc;
+          font-size: 15px;
+          font-weight: 600;
+          background: rgba(99, 102, 241, 0.1);
+          padding: 6px 12px;
+          border-radius: 6px;
+          width: max-content;
         }
         .desc-text-large {
           color: #94a3b8;
           font-size: 15px;
           padding-left: 44px;
+        }
+        .point-desc-row {
+          color: #cbd5e1;
+          font-size: 15px;
+          margin-bottom: 6px;
+          line-height: 1.5;
+        }
+        .point-desc-row strong {
+          color: #f8fafc;
         }
 
         /* Setup Guide */
