@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 
-export default function Chatbot() {
+export default function Chatbot({ projectData }) {
   const [messages, setMessages] = useState([
     { role: "bot", text: "Hello! Ask me anything about this project. I'm connected to the AI backend." },
   ]);
@@ -23,10 +23,17 @@ export default function Chatbot() {
       const response = await fetch("http://localhost:8000/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: userMsg }),
+        body: JSON.stringify({ 
+          question: userMsg,
+          repo_context: {
+            summary: projectData?.summary || "",
+            files: projectData?.files || [],
+            readme: projectData?.readme || ""
+          }
+        }),
       });
       const data = await response.json();
-      setMessages((prev) => [...prev, { role: "bot", text: data.reply }]);
+      setMessages((prev) => [...prev, { role: "bot", text: data.answer || "No response received." }]);
     } catch (err) {
       setMessages((prev) => [...prev, { role: "bot", text: "AI service offline." }]);
     } finally {
