@@ -6,12 +6,17 @@ import json
 import re
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from typing import List
 from pydantic import BaseModel
 
 from services.github_service import fetch_repo_data
 from services.ai_client import generate_ai_response
+from services.chatbot_service import generate_chat_response
 from services.setup_service import build_deterministic_setup, build_setup_prompt
 from services.architecture_service import build_deterministic_architecture, build_architecture_explain_prompt
+from services.start_points_service import build_deterministic_start_points, build_start_points_explain_prompt
+from services.learn_service import build_deterministic_learn
+from services.file_selector_service import select_architecture_files
 from utils.filter import filter_files
 
 app = FastAPI()
@@ -40,8 +45,14 @@ class AnalyzeRequest(BaseModel):
     level: str = "Beginner"
 
 
+class RepoContext(BaseModel):
+    summary: str
+    files: List[str]
+    readme: str
+
 class ChatRequest(BaseModel):
-    message: str
+    question: str
+    repo_context: RepoContext
 
 
 # ──────────────────────────────────────────────
@@ -262,7 +273,10 @@ async def analyze_repo(req: AnalyzeRequest):
     # Step 2: Extract level from request
     level = req.level if req.level else "Beginner"
 
-    # Step 3: Call Groq AI twice (General + Architecture)
+    # Step 3: File selection for API response metadata
+    file_selection = select_architecture_files(filtered)
+    
+    # Step 4: Call Groq AI (General + Architecture + Start Points + Setup)
     ai_data = None
     arch_data = None
     setup_data = None
@@ -272,23 +286,24 @@ async def analyze_repo(req: AnalyzeRequest):
         gen_raw    = generate_ai_response(gen_prompt)
         ai_data    = parse_ai_json(gen_raw)
         
-        # Call 2: Dedicated Architecture Analysis
+        # Call 2: Architecture (uses selected files internally)
         det_arch = build_deterministic_architecture(repo_name, filtered)
         arch_prompt = build_architecture_explain_prompt(det_arch, level)
         arch_raw = generate_ai_response(arch_prompt)
         arch_ai = parse_ai_json(arch_raw)
-        
         if not arch_ai or "architecture" not in arch_ai:
-            print("[AI Retry] Architecture failed parsing, retrying once...")
             arch_raw = generate_ai_response(arch_prompt)
             arch_ai = parse_ai_json(arch_raw)
-            
-        if arch_ai and "architecture" in arch_ai:
-            arch_data = arch_ai["architecture"]
-        else:
-            arch_data = det_arch  # Perfect fallback directly from deterministic tree
-            
-        # Call 3: Setup Analysis
+        arch_data = arch_ai["architecture"] if arch_ai and "architecture" in arch_ai else det_arch
+
+        # Call 3: Deterministic Start Points with AI Explanation
+        det_start = build_deterministic_start_points(filtered)
+        sp_prompt = build_start_points_explain_prompt(det_start, level)
+        sp_raw = generate_ai_response(sp_prompt)
+        sp_ai = parse_ai_json(sp_raw)
+        start_data = sp_ai.get("start_points", det_start) if sp_ai and "start_points" in sp_ai else det_start
+
+        # Call 4: Setup Analysis
         det_setup = build_deterministic_setup(req.repo_url, repo_name, filtered, readme, level)
         setup_prompt = build_setup_prompt(det_setup, level)
         setup_raw = generate_ai_response(setup_prompt)
@@ -304,10 +319,13 @@ async def analyze_repo(req: AnalyzeRequest):
     
     if not setup_data:
         setup_data = build_deterministic_setup(req.repo_url, repo_name, filtered, readme, level)
+    
+    if not start_data:
+        start_data = build_deterministic_start_points(filtered)
 
-    confidence   = ai_data.get("confidence", {"level": "Medium", "reason": "Standard code structure detected."})
-    tech_stack   = ai_data.get("tech_stack", ["Source Code"])
-    summary      = ai_data.get("summary", get_dynamic_fallback(level, repo_name, filtered)["summary"])
+    confidence = ai_data.get("confidence", {"level": "High", "reason": "Deterministic analysis completed."})
+    tech_stack = ai_data.get("tech_stack", ["Source Code"])
+    summary    = ai_data.get("summary", "Analysis complete.")
     
     # Use dedicated architecture data if available
     architecture = arch_data if arch_data else ai_data.get("architecture", [])
@@ -315,37 +333,11 @@ async def analyze_repo(req: AnalyzeRequest):
         fallback = get_dynamic_fallback(level, repo_name, filtered)
         architecture = fallback.get("architecture", [])
     
-    # Structural Stabilizer: Ensure exact count
-    start_points = ai_data.get("start_points", [])
-    if len(start_points) > 4:
-        start_points = start_points[:4]
-    while len(start_points) < 3:
-        start_points.append({
-            "path": "N/A", "title": "Additional Context", "why": "No more key files identified.",
-            "what_to_look_for": "N/A", "next_step": "N/A", "order": len(start_points) + 1,
-            "evidence": [], "confidence": "Low"
-        })
+    # Use dedicated start_points data
+    start_points = start_data if start_data else build_deterministic_start_points(filtered)
     
-    learning_topics = ai_data.get("learning_topics", [])
-    if len(learning_topics) > 4:
-        learning_topics = learning_topics[:4]
-
-    # Step 4: Map learning topics to curated links
-    resources = {
-        "React":      {"title": "React Official Docs",    "link": "https://react.dev/learn"},
-        "Next.js":    {"title": "Next.js Documentation",  "link": "https://nextjs.org/docs"},
-        "Node.js":    {"title": "Node.js Getting Started","link": "https://nodejs.org/en/learn"},
-        "Python":     {"title": "Python Tutorial",        "link": "https://docs.python.org/3/tutorial/"},
-        "TypeScript": {"title": "TypeScript Handbook",    "link": "https://www.typescriptlang.org/docs/handbook/"},
-        "Vite":       {"title": "Vite Guide",             "link": "https://vite.dev/guide/"},
-        "Go":         {"title": "Go Tour",                "link": "https://go.dev/tour/"},
-        "Rust":       {"title": "Rust Book",              "link": "https://doc.rust-lang.org/book/"},
-        "Docker":     {"title": "Docker Getting Started", "link": "https://docs.docker.com/get-started/"},
-        "Vue.js":     {"title": "Vue.js Guide",           "link": "https://vuejs.org/guide/introduction.html"},
-    }
-    learn = [resources[t] for t in tech_stack if t in resources][:5]
-    if not learn:
-        learn = [{"title": "General Programming Guide", "link": "https://developer.mozilla.org/en-US/docs/Learn"}]
+    # Step 5: Deterministic learn roadmap (no AI, no guessing)
+    learn = build_deterministic_learn(filtered)
 
     # Step 4: Store project context + level for chatbot
     project_context["summary"]    = summary
@@ -362,7 +354,8 @@ async def analyze_repo(req: AnalyzeRequest):
         "architecture": architecture,
         "startPoints": start_points,
         "setup": setup_data,
-        "learn": learning_topics
+        "learn": learn,
+        "selected_files": file_selection
     }
 
 
@@ -371,46 +364,18 @@ async def analyze_repo(req: AnalyzeRequest):
 # ══════════════════════════════════════════════
 @app.post("/chat")
 async def chat(req: ChatRequest):
-    summary    = project_context.get("summary", "No project analyzed yet.")
-    files      = project_context.get("files", [])
-    tech_stack = project_context.get("tech_stack", [])
-    level      = project_context.get("level", "Beginner")
-    lvl        = LEVEL_INSTRUCTIONS.get(level, LEVEL_INSTRUCTIONS["Beginner"])
-
-    files_text = "\n".join(files[:40]) if files else "No file data available."
-
-    # Task 4: Depth-controlled chatbot prompt
-    chat_depth = {
-        "Beginner":     "Answer in simple terms. Explain WHAT something does. No code, no function names, no endpoints. Use analogies if helpful.",
-        "Intermediate": "Answer with moderate detail. Mention the relevant file names and how they relate. Explain the flow briefly.",
-        "Advanced":     "Answer with full technical depth. Mention specific functions, endpoints, data flows, and architectural reasoning where relevant.",
-    }
-    depth_instruction = chat_depth.get(level, chat_depth["Beginner"])
-
-    prompt = f"""You are a senior developer helping with a codebase.
-
-USER LEVEL: {level}
-DEPTH RULE: Do not just simplify wording — change the depth of your answer based on level.
-ANSWER INSTRUCTION: {depth_instruction}
-
-Project summary:
-{summary}
-
-Tech stack: {", ".join(tech_stack) if tech_stack else "Unknown"}
-
-Files:
-{files_text}
-
-User question:
-{req.message}
-
-Keep your answer to 3-5 lines maximum."""
-
+    if not req.question or not req.repo_context:
+        raise HTTPException(status_code=400, detail="Missing question or repository context.")
+        
     try:
-        reply = generate_ai_response(prompt)
-        if not reply:
-            raise ValueError("Empty response from AI")
-        return {"reply": reply}
-    except Exception:
-        return {"reply": "AI service temporarily unavailable. Please try again shortly."}
+        context_dict = {
+            "summary": req.repo_context.summary,
+            "files": req.repo_context.files,
+            "readme": req.repo_context.readme
+        }
+        answer = generate_chat_response(req.question, context_dict)
+        return {"answer": answer}
+    except Exception as e:
+        print(f"[Chat Error] {e}")
+        return {"answer": "Unable to process your request. Please try again."}
 
