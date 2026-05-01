@@ -17,6 +17,7 @@ from services.architecture_service import build_deterministic_architecture, buil
 from services.start_points_service import build_deterministic_start_points, build_start_points_explain_prompt
 from services.learn_service import build_deterministic_learn
 from services.file_selector_service import select_architecture_files
+from services.retrieval_service import retrieve_files
 from utils.filter import filter_files
 
 app = FastAPI()
@@ -36,7 +37,12 @@ project_context = {
     "summary": "",
     "files": [],
     "tech_stack": [],
-    "level": "Beginner"
+    "level": "Beginner",
+    "architecture": {},
+    "setup": [],
+    "start_points": [],
+    "selected_files": [],
+    "file_contents": []
 }
 
 
@@ -344,6 +350,11 @@ async def analyze_repo(req: AnalyzeRequest):
     project_context["files"]      = filtered
     project_context["tech_stack"] = tech_stack
     project_context["level"]      = level
+    project_context["architecture"] = architecture
+    project_context["setup"]      = setup_data
+    project_context["start_points"] = start_points
+    project_context["selected_files"] = file_selection.get("selected_files", [])
+    project_context["file_contents"] = repo_data.get("file_contents", [])
 
     return {
         "repo_name": repo_name,
@@ -368,10 +379,19 @@ async def chat(req: ChatRequest):
         raise HTTPException(status_code=400, detail="Missing question or repository context.")
         
     try:
+        # Step 1: Retrieve relevant files based on user query
+        retrieved = retrieve_files(req.question, project_context.get("file_contents", []))
+        
+        # Step 2: Build the complete layered context
         context_dict = {
-            "summary": req.repo_context.summary,
-            "files": req.repo_context.files,
-            "readme": req.repo_context.readme
+            "summary": project_context.get("summary", ""),
+            "architecture": project_context.get("architecture", {}),
+            "setup": project_context.get("setup", []),
+            "start_points": project_context.get("start_points", []),
+            "selected_files": project_context.get("selected_files", []),
+            "retrieved_files": retrieved,
+            "readme": req.repo_context.readme,
+            "level": project_context.get("level", "Beginner")
         }
         answer = generate_chat_response(req.question, context_dict)
         return {"answer": answer}

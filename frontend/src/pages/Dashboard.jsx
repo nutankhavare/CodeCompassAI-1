@@ -1,4 +1,4 @@
-﻿import { useState } from "react";
+import { useState, useEffect } from "react";
 import Sidebar from "../components/Sidebar";
 import Chatbot from "../components/Chatbot";
 
@@ -6,6 +6,35 @@ export default function Dashboard({ data, onBack }) {
   const [activeSection, setActiveSection] = useState("Summary");
   const [copiedId, setCopiedId] = useState(null);
   const [stepStatus, setStepStatus] = useState({});
+
+  // Chatbot Resizing State
+  const [chatWidth, setChatWidth] = useState(() => parseInt(localStorage.getItem('chatWidth')) || 400);
+  const [isChatCollapsed, setIsChatCollapsed] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => {
+    localStorage.setItem('chatWidth', chatWidth);
+  }, [chatWidth]);
+
+  useEffect(() => {
+    const handleMouseMove = (e) => {
+      if (!isDragging) return;
+      const newWidth = document.body.clientWidth - e.clientX;
+      if (newWidth >= 300 && newWidth <= 800) {
+        setChatWidth(newWidth);
+      }
+    };
+    const handleMouseUp = () => setIsDragging(false);
+
+    if (isDragging) {
+      document.addEventListener('mousemove', handleMouseMove);
+      document.addEventListener('mouseup', handleMouseUp);
+    }
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isDragging]);
 
   const handleCopy = (text, id) => {
     navigator.clipboard.writeText(text);
@@ -420,8 +449,40 @@ export default function Dashboard({ data, onBack }) {
         </div>
       </main>
 
-      <div className="chat-panel-container">
-        <Chatbot />
+      <div 
+        className={`chatbot-wrapper ${isChatCollapsed ? 'collapsed' : ''}`}
+        style={{ 
+          width: isChatCollapsed ? 40 : chatWidth,
+          transition: isDragging ? 'none' : 'width 0.3s cubic-bezier(0.4, 0, 0.2, 1)'
+        }}
+      >
+        {!isChatCollapsed && (
+          <div 
+            className="resizer-handle"
+            onMouseDown={(e) => { e.preventDefault(); setIsDragging(true); }}
+          />
+        )}
+        
+        <div className="chatbot-controls" style={{ justifyContent: isChatCollapsed ? 'center' : 'space-between' }}>
+          <button 
+            className="chat-toggle-btn"
+            onClick={() => setIsChatCollapsed(!isChatCollapsed)}
+            title={isChatCollapsed ? "Expand Chat" : "Collapse Chat"}
+          >
+            {isChatCollapsed ? "◀" : "▶"}
+          </button>
+          {!isChatCollapsed && (
+            <div className="snap-buttons">
+              <button onClick={() => setChatWidth(300)}>S</button>
+              <button onClick={() => setChatWidth(400)}>M</button>
+              <button onClick={() => setChatWidth(600)}>L</button>
+            </div>
+          )}
+        </div>
+
+        <div className="chatbot-content-area" style={{ display: isChatCollapsed ? 'none' : 'flex' }}>
+          <Chatbot />
+        </div>
       </div>
 
       <style dangerouslySetInnerHTML={{ __html: `
@@ -910,14 +971,104 @@ export default function Dashboard({ data, onBack }) {
         .learn-url { font-size: 12px; color: #6366f1; }
         .external-arrow { color: #6366f1; font-weight: 800; }
 
-        .chat-panel-container {
-          width: 400px;
+        .chatbot-wrapper {
+          position: relative;
           height: 100vh;
+          background: rgba(15, 23, 42, 0.6);
+          backdrop-filter: blur(12px);
+          border-left: 1px solid rgba(255,255,255,0.1);
+          display: flex;
+          flex-direction: column;
+          flex-shrink: 0;
+        }
+
+        .chatbot-wrapper.collapsed {
+          cursor: pointer;
+        }
+
+        .resizer-handle {
+          position: absolute;
+          left: -4px;
+          top: 0;
+          bottom: 0;
+          width: 8px;
+          cursor: col-resize;
+          z-index: 50;
+          transition: background 0.2s;
+        }
+        
+        .resizer-handle:hover, .resizer-handle:active {
+          background: rgba(99, 102, 241, 0.5);
+        }
+
+        .chatbot-controls {
+          display: flex;
+          align-items: center;
+          padding: 8px 12px;
+          border-bottom: 1px solid rgba(255,255,255,0.05);
+          height: 40px;
+        }
+
+        .chat-toggle-btn {
+          background: transparent;
+          border: none;
+          color: #94a3b8;
+          cursor: pointer;
+          padding: 4px;
+          border-radius: 4px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          transition: all 0.2s;
+        }
+        
+        .chat-toggle-btn:hover {
+          color: white;
+          background: rgba(255,255,255,0.1);
+        }
+
+        .snap-buttons {
+          display: flex;
+          gap: 4px;
+        }
+
+        .snap-buttons button {
+          background: rgba(255,255,255,0.05);
+          border: 1px solid rgba(255,255,255,0.1);
+          color: #94a3b8;
+          font-size: 10px;
+          padding: 2px 6px;
+          border-radius: 4px;
+          cursor: pointer;
+          transition: all 0.2s;
+        }
+
+        .snap-buttons button:hover {
+          background: rgba(99, 102, 241, 0.2);
+          color: white;
+          border-color: rgba(99, 102, 241, 0.5);
+        }
+
+        .chatbot-content-area {
+          flex: 1;
+          overflow: hidden;
+          display: flex;
+          flex-direction: column;
         }
 
         @media (max-width: 1024px) {
-          .chat-panel-container { display: none; }
+          .chatbot-wrapper { display: none; }
           .main-content-area { border-right: none; }
+        }
+
+        @media (max-width: 768px) {
+          .chatbot-wrapper {
+            display: flex;
+            width: 100% !important;
+          }
+          .resizer-handle, .snap-buttons, .chatbot-controls {
+            display: none;
+          }
         }
       `}} />
     </div>

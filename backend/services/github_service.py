@@ -2,6 +2,24 @@ import requests
 import base64
 import re
 import os
+import concurrent.futures
+from dotenv import load_dotenv
+
+load_dotenv()
+GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
+print("Using GitHub Token:", bool(GITHUB_TOKEN))
+
+def _get_headers():
+    """Return standard GitHub API headers, including auth token if available."""
+    headers = {"Accept": "application/vnd.github.v3+json"}
+    if GITHUB_TOKEN:
+        headers["Authorization"] = f"token {GITHUB_TOKEN}"
+    return headers
+
+def _check_rate_limit(resp):
+    """Check if the response indicates a GitHub API rate limit error."""
+    if resp.status_code == 403 and "rate limit" in resp.text.lower():
+        raise ValueError("GitHub rate limit reached")
 
 # ──────────────────────────────────────────────
 # Priority order for picking code samples
@@ -37,9 +55,11 @@ def parse_repo_url(repo_url: str):
 def fetch_readme(owner: str, repo: str) -> str:
     """Fetch and decode the README from a GitHub repo."""
     url = f"https://api.github.com/repos/{owner}/{repo}/readme"
-    headers = {"Accept": "application/vnd.github.v3+json"}
+    headers = _get_headers()
 
     resp = requests.get(url, headers=headers, timeout=10)
+    _check_rate_limit(resp)
+    
     if resp.status_code == 404:
         return ""
     resp.raise_for_status()
@@ -57,8 +77,9 @@ def fetch_file_tree(owner: str, repo: str) -> list:
     """Fetch the full file tree (blob paths only) from main or master branch."""
     for branch in ["main", "master"]:
         url     = f"https://api.github.com/repos/{owner}/{repo}/git/trees/{branch}?recursive=1"
-        headers = {"Accept": "application/vnd.github.v3+json"}
+        headers = _get_headers()
         resp    = requests.get(url, headers=headers, timeout=10)
+        _check_rate_limit(resp)
 
         if resp.status_code == 200:
             tree = resp.json().get("tree", [])
@@ -77,10 +98,12 @@ def fetch_file_content(owner: str, repo: str, path: str) -> str:
     Returns empty string on failure.
     """
     url     = f"https://api.github.com/repos/{owner}/{repo}/contents/{path}"
-    headers = {"Accept": "application/vnd.github.v3+json"}
+    headers = _get_headers()
 
     try:
         resp = requests.get(url, headers=headers, timeout=10)
+        _check_rate_limit(resp)
+        
         if resp.status_code != 200:
             return ""
 
@@ -173,6 +196,36 @@ def fetch_code_samples(owner: str, repo: str, all_files: list) -> dict:
     return code_samples
 
 
+def fetch_all_files_content(owner: str, repo: str, all_files: list) -> list:
+    """
+    Fetch content for all filtered files concurrently.
+    Returns list: [{"path": "...", "content": "..."}, ...]
+    Caps at 50 files to avoid rate limits and memory bloat.
+    """
+    # Filter out obvious non-text or generated files
+    text_exts = {".py", ".js", ".jsx", ".tsx", ".ts", ".html", ".css", ".json", ".md", ".yml", ".yaml", ".java", ".php", ".sh"}
+    filtered = [f for f in all_files if any(f.endswith(ext) for ext in text_exts)]
+    
+    # Cap at 50 to respect GitHub API limits
+    filtered = filtered[:50]
+    
+    results = []
+    def fetch_single(path):
+        content = fetch_file_content(owner, repo, path)
+        if content and not content.startswith("# ["):
+            return {"path": path, "content": content}
+        return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+        future_to_path = {executor.submit(fetch_single, path): path for path in filtered}
+        for future in concurrent.futures.as_completed(future_to_path):
+            res = future.result()
+            if res:
+                results.append(res)
+                
+    return results
+
+
 # ══════════════════════════════════════════════
 # MAIN ENTRY POINT
 # ══════════════════════════════════════════════
@@ -194,6 +247,7 @@ def fetch_repo_data(repo_url: str) -> dict:
     readme       = fetch_readme(owner, repo)
     files        = fetch_file_tree(owner, repo)
     code_samples = fetch_code_samples(owner, repo, files)
+    file_contents = fetch_all_files_content(owner, repo, files)
 
     return {
         "owner":        owner,
@@ -201,4 +255,5 @@ def fetch_repo_data(repo_url: str) -> dict:
         "readme":       readme,
         "files":        files,
         "code_samples": code_samples,
+        "file_contents": file_contents,
     }
